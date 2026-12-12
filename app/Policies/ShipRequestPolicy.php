@@ -36,6 +36,12 @@ class ShipRequestPolicy
             && ! in_array($shipRequest->status, ['Selesai', 'Dibatalkan'], true);
     }
 
+    public function deleteItem(User $user, ShipRequest $shipRequest): bool
+    {
+        return $this->create($user)
+            && ! in_array($shipRequest->status, ['Selesai', 'Dibatalkan'], true);
+    }
+
     public function reviewPricing(User $user, ShipRequest $shipRequest): bool
     {
         return $user->isOperationalAdmin();

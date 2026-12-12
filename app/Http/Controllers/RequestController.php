@@ -2242,6 +2242,117 @@ class RequestController extends Controller
         });
     }
 
+    /**
+     * Delete a draft/unforwarded request item and clean up empty parent requests.
+     */
+    public function destroyItem(Request $request, string $requestId, string $itemId): RedirectResponse
+    {
+        return DB::transaction(function () use ($request, $requestId, $itemId): RedirectResponse {
+            $shipRequest = ShipRequest::lockForUpdate()->findOrFail($requestId);
+            Gate::authorize('deleteItem', $shipRequest);
+
+            $item = RequestItem::lockForUpdate()
+                ->where('request_id', $shipRequest->id)
+                ->findOrFail($itemId);
+
+            if ($item->director_status === 'approved') {
+                throw ValidationException::withMessages([
+                    'item' => 'Item yang sudah disetujui Direktur tidak dapat dihapus.',
+                ]);
+            }
+
+            if ($item->status === 'diajukan_ke_direktur') {
+                throw ValidationException::withMessages([
+                    'item' => 'Item sedang menunggu approval Direktur dan tidak dapat dihapus.',
+                ]);
+            }
+
+            if ($item->is_invoiced || $item->invoiceItem()->exists() || $item->invoiceSources()->exists()) {
+                throw ValidationException::withMessages([
+                    'item' => 'Item yang sudah terhubung ke invoice klien tidak dapat dihapus.',
+                ]);
+            }
+
+            if ($item->costDocumentItem()->exists()) {
+                throw ValidationException::withMessages([
+                    'item' => 'Item yang sudah terhubung ke invoice vendor tidak dapat dihapus.',
+                ]);
+            }
+
+            if ($item->expenseRequestItem()->exists()) {
+                throw ValidationException::withMessages([
+                    'item' => 'Item yang sudah terhubung ke pengajuan dana tidak dapat dihapus.',
+                ]);
+            }
+
+            if (RequestItem::where('surplus_source_item_id', $item->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'item' => 'Item yang menjadi sumber pengalihan sisa dana tidak dapat dihapus.',
+                ]);
+            }
+
+            $itemName = $item->item_name ?: 'Item pengajuan';
+            $itemSnapshot = [
+                'item_id' => $item->id,
+                'item_name' => $itemName,
+                'quantity' => (float) $item->quantity,
+                'unit' => $item->unit,
+                'hpp_price' => (float) $item->hpp_price,
+                'status' => $item->status,
+                'director_status' => $item->director_status,
+            ];
+
+            foreach ([$item->attachment_path, $item->supplier_invoice_path] as $path) {
+                if (filled($path)) {
+                    Storage::disk('local')->delete($path);
+                }
+            }
+
+            $item->delete();
+
+            $actor = $request->user();
+            RequestHistory::create([
+                'request_id' => $shipRequest->id,
+                'user_id' => $actor?->id,
+                'actor_name' => $actor?->name ?? 'Sistem',
+                'actor_role' => $actor?->isOperationalAdmin() ? 'Admin' : 'Lapangan',
+                'action' => 'item_deleted',
+                'title' => "Item {$itemName} Dihapus",
+                'notes' => "Item {$itemName} dihapus dari pengajuan {$shipRequest->request_number}.",
+                'submission_date' => now()->toDateString(),
+                'action_date' => now(),
+                'items_snapshot' => [$itemSnapshot],
+            ]);
+
+            if (function_exists('activity')) {
+                activity('request')
+                    ->performedOn($shipRequest)
+                    ->causedBy($actor)
+                    ->withProperties([
+                        'request_number' => $shipRequest->request_number,
+                        'deleted_item' => $itemSnapshot,
+                    ])
+                    ->log("Menghapus item {$itemName} dari {$shipRequest->request_number}");
+            }
+
+            $remainingItems = $shipRequest->items()->get(['id', 'status', 'director_status']);
+
+            if ($remainingItems->isEmpty()) {
+                $shipRequest->update([
+                    'status' => 'Dibatalkan',
+                    'cancelled_at' => now(),
+                ]);
+                $shipRequest->delete();
+            } else {
+                $shipRequest->update([
+                    'status' => $shipRequest->resolveWorkflowStatus($remainingItems),
+                ]);
+            }
+
+            return redirect()->back()->with('success', "Item {$itemName} berhasil dihapus.");
+        });
+    }
+
     public function batchUpdateItemPrices(Request $request): RedirectResponse
     {
         $this->authorizeAdminPricing($request);

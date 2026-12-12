@@ -32,6 +32,7 @@ import {
     Ship as ShipIcon,
     SlidersHorizontal,
     Tag,
+    Trash2,
     UserRound,
     X,
 } from 'lucide-react';
@@ -700,6 +701,33 @@ export default function RequestShow({
     const [decisionDrafts, setDecisionDrafts] = useState<Record<string, DecisionDraft>>({});
 
     const [savingItemId, setSavingItemId] = useState<string | null>(null);
+    const [deleteItemTarget, setDeleteItemTarget] = useState<{
+        requestId: string;
+        requestNumber: string;
+        item: RequestItem;
+    } | null>(null);
+    const [isDeletingItem, setIsDeletingItem] = useState(false);
+
+    const handleConfirmDeleteItem = () => {
+        if (!deleteItemTarget) return;
+        setIsDeletingItem(true);
+        router.delete(
+            route('requests.items.destroy', [deleteItemTarget.requestId, deleteItemTarget.item.id]),
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setSelectedItemIdsByReq((prev) => ({
+                        ...prev,
+                        [deleteItemTarget.requestId]: (prev[deleteItemTarget.requestId] || []).filter(
+                            (id) => id !== deleteItemTarget.item.id
+                        ),
+                    }));
+                    setDeleteItemTarget(null);
+                },
+                onFinish: () => setIsDeletingItem(false),
+            }
+        );
+    };
     const [savingReqId, setSavingReqId] = useState<string | null>(null);
     const [activeAction, setActiveAction] = useState<string | null>(null);
     const [priceValidationErrors, setPriceValidationErrors] = useState<string[]>([]);
@@ -2841,6 +2869,36 @@ export default function RequestShow({
                                     </div>
                                 ),
                             },
+                            {
+                                key: 'actions',
+                                header: 'Aksi',
+                                align: 'center',
+                                width: '95px',
+                                render: ({ request: req, item }) => {
+                                    const canDelete =
+                                        (canUseAdminActions || capabilities.can_create_requests) &&
+                                        !['Selesai', 'Dibatalkan'].includes(req.status) &&
+                                        item.director_status !== 'approved' &&
+                                        item.status !== 'diajukan_ke_direktur' &&
+                                        !item.is_invoiced;
+
+                                    if (!canDelete) {
+                                        return <span className="text-xs text-[#94A3B8]">-</span>;
+                                    }
+
+                                    return (
+                                        <button
+                                            type="button"
+                                            onClick={() => setDeleteItemTarget({ requestId: req.id, requestNumber: req.request_number, item })}
+                                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/60"
+                                            title="Hapus item yang batal diajukan"
+                                        >
+                                            <Trash2 aria-hidden="true" className="size-3.5" />
+                                            <span>Hapus</span>
+                                        </button>
+                                    );
+                                },
+                            },
                         ]}
                         data={activeDesktopRows}
                         keyExtractor={(row) => row.item.id}
@@ -3641,7 +3699,7 @@ export default function RequestShow({
                                                                 )}
 
                                                                 {/* Aksi langsung per item */}
-                                                                {(canUseAdminActions || capabilities.can_process_requests) && (
+                                                                {(canUseAdminActions || capabilities.can_process_requests || (capabilities.can_create_requests && isEditable)) && (
                                                                     <div className="flex flex-col items-stretch gap-2 pt-1 min-[390px]:flex-row min-[390px]:flex-wrap min-[390px]:items-center min-[390px]:justify-end">
                                                                         <RequestItemWorkflowAction
                                                                             requestId={req.id}
@@ -3661,7 +3719,7 @@ export default function RequestShow({
                                                                                 <span>Ajukan Tambahan Taktis</span>
                                                                             </button>
                                                                         )}
-                                                                        {isEditable && (
+                                                                        {canUseAdminActions && isEditable && (
                                                                             <button
                                                                                 type="button"
                                                                                 onClick={() => handleSaveItemPrice(req.id, item.id)}
@@ -3670,6 +3728,16 @@ export default function RequestShow({
                                                                             >
                                                                                 <Save aria-hidden="true" className="size-3" />
                                                                                 <span>{savingItemId === item.id ? 'Menyimpan…' : 'Simpan Harga'}</span>
+                                                                            </button>
+                                                                        )}
+                                                                        {(canUseAdminActions || capabilities.can_create_requests) && isEditable && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => setDeleteItemTarget({ requestId: req.id, requestNumber: req.request_number, item })}
+                                                                                className="inline-flex min-h-11 w-full min-[390px]:w-auto touch-manipulation items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
+                                                                            >
+                                                                                <Trash2 aria-hidden="true" className="size-3.5" />
+                                                                                <span>Hapus Item</span>
                                                                             </button>
                                                                         )}
                                                                     </div>
@@ -4617,6 +4685,20 @@ export default function RequestShow({
                 title="Buka Kembali SPK & Kegiatan Kapal"
                 description={`Apakah Anda yakin ingin membuka kembali SPK ${currentJob?.work_order?.system_number || currentJob?.job_number || 'ini'}? Status SPK akan dikembalikan menjadi aktif sehingga Anda dapat membuat pengajuan baru, mengunggah berkas, atau merevisi kegiatan kapal ini kembali.`}
                 confirmLabel="Ya, Buka Kembali SPK"
+            />
+
+            <ConfirmDialog
+                isOpen={deleteItemTarget !== null}
+                onClose={() => {
+                    if (!isDeletingItem) {
+                        setDeleteItemTarget(null);
+                    }
+                }}
+                onConfirm={handleConfirmDeleteItem}
+                processing={isDeletingItem}
+                title="Hapus Item Pengajuan"
+                description={`Item "${deleteItemTarget?.item.item_name || ''}" akan dihapus dari pengajuan ${deleteItemTarget?.requestNumber || ''}. Jika ini satu-satunya item pada pengajuan tersebut, nomor pengajuan akan ikut dibatalkan.`}
+                confirmLabel="Ya, Hapus Item"
             />
 
             <FileViewer

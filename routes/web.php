@@ -95,6 +95,7 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/requests/{id}/forward-director', [RequestController::class, 'forwardToDirector'])->name('requests.forward-director');
     Route::post('/requests/{requestId}/items/{itemId}/revision', [RequestController::class, 'requestItemRevision'])->name('requests.items.revision');
     Route::post('/requests/{requestId}/items/{itemId}/update-price', [RequestController::class, 'updateItemPrice'])->name('requests.items.update-price');
+    Route::delete('/requests/{requestId}/items/{itemId}', [RequestController::class, 'destroyItem'])->name('requests.items.destroy');
     Route::post('/requests/items/batch-update-prices', [RequestController::class, 'batchUpdateItemPrices'])->name('requests.items.batch-update-prices');
     Route::post('/requests/items/batch-complete', [RequestController::class, 'batchCompleteItems'])->name('requests.items.batch-complete');
     Route::post('/requests/{id}/create-clearance-in-invoice', [RequestController::class, 'createClearanceInInvoice'])->name('requests.clearance-in-invoice');

@@ -187,3 +187,122 @@ test('missing request detail returns not found', function () {
         ->get('/requests/00000000-0000-0000-0000-000000000000/detail')
         ->assertNotFound();
 });
+
+test('admin can delete a draft request item and soft-deletes empty parent request', function () {
+    $admin = User::factory()->create();
+    $admin->assignRole(Role::firstOrCreate(['name' => 'Admin', 'guard_name' => 'web']));
+
+    $ship = Ship::create([
+        'name' => 'KM Gresik Niaga',
+        'status' => 'Labuh',
+        'is_active' => true,
+    ]);
+    $shipRequest = ShipRequest::create([
+        'request_number' => 'PGJ-2026-0042',
+        'ship_id' => $ship->id,
+        'created_by' => $admin->id,
+        'status' => 'Menunggu Approval',
+        'request_date' => now()->toDateString(),
+    ]);
+    $item = RequestItem::create([
+        'request_id' => $shipRequest->id,
+        'item_type' => 'barang',
+        'item_name' => 'Air Tawar Kapal (Fresh Water Supply)',
+        'unit' => 'Ton',
+        'quantity' => 30,
+        'hpp_price' => 70000,
+        'status' => 'pending',
+        'director_status' => 'pending',
+    ]);
+
+    $this->actingAs($admin)
+        ->delete(route('requests.items.destroy', [$shipRequest->id, $item->id]))
+        ->assertRedirect();
+
+    expect(RequestItem::find($item->id))->toBeNull();
+    expect(ShipRequest::find($shipRequest->id))->toBeNull();
+    expect(ShipRequest::withTrashed()->find($shipRequest->id)?->status)->toBe('Dibatalkan');
+});
+
+test('approved or forwarded request items cannot be deleted', function () {
+    $admin = User::factory()->create();
+    $admin->assignRole(Role::firstOrCreate(['name' => 'Admin', 'guard_name' => 'web']));
+
+    $ship = Ship::create([
+        'name' => 'KM Guard Delete',
+        'status' => 'Sandar',
+        'is_active' => true,
+    ]);
+    $shipRequest = ShipRequest::create([
+        'request_number' => 'PGJ-2026-0099',
+        'ship_id' => $ship->id,
+        'created_by' => $admin->id,
+        'status' => 'Disetujui Sebagian',
+        'request_date' => now()->toDateString(),
+    ]);
+    $approvedItem = RequestItem::create([
+        'request_id' => $shipRequest->id,
+        'item_type' => 'jasa',
+        'item_name' => 'Pandu Tunda',
+        'unit' => 'Kegiatan',
+        'quantity' => 1,
+        'hpp_price' => 1500000,
+        'status' => 'disetujui',
+        'director_status' => 'approved',
+    ]);
+    $forwardedItem = RequestItem::create([
+        'request_id' => $shipRequest->id,
+        'item_type' => 'jasa',
+        'item_name' => 'Clearance In',
+        'unit' => 'Dokumen',
+        'quantity' => 1,
+        'hpp_price' => 500000,
+        'status' => 'diajukan_ke_direktur',
+        'director_status' => 'pending',
+    ]);
+
+    $this->actingAs($admin)
+        ->delete(route('requests.items.destroy', [$shipRequest->id, $approvedItem->id]))
+        ->assertSessionHasErrors('item');
+
+    $this->actingAs($admin)
+        ->delete(route('requests.items.destroy', [$shipRequest->id, $forwardedItem->id]))
+        ->assertSessionHasErrors('item');
+
+    expect(RequestItem::find($approvedItem->id))->not->toBeNull();
+    expect(RequestItem::find($forwardedItem->id))->not->toBeNull();
+});
+
+test('director cannot delete a draft request item', function () {
+    $director = User::factory()->create();
+    $director->assignRole(Role::firstOrCreate(['name' => 'Direktur', 'guard_name' => 'web']));
+
+    $ship = Ship::create([
+        'name' => 'KM Director Forbidden',
+        'status' => 'Labuh',
+        'is_active' => true,
+    ]);
+    $shipRequest = ShipRequest::create([
+        'request_number' => 'PGJ-2026-0100',
+        'ship_id' => $ship->id,
+        'created_by' => $director->id,
+        'status' => 'Menunggu Approval',
+        'request_date' => now()->toDateString(),
+    ]);
+    $item = RequestItem::create([
+        'request_id' => $shipRequest->id,
+        'item_type' => 'barang',
+        'item_name' => 'Air Tawar',
+        'unit' => 'Ton',
+        'quantity' => 10,
+        'hpp_price' => 50000,
+        'status' => 'pending',
+        'director_status' => 'pending',
+    ]);
+
+    $this->actingAs($director)
+        ->delete(route('requests.items.destroy', [$shipRequest->id, $item->id]))
+        ->assertForbidden();
+
+    expect(RequestItem::find($item->id))->not->toBeNull();
+});

@@ -1,6 +1,6 @@
 import React, { FormEvent, useMemo, useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowRight, CalendarDays, CheckCircle2, Clock, FilePlus2, FileText, FileUp, ListChecks, MapPin, RotateCcw, Search, Send, Ship, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowRight, CalendarDays, CheckCircle2, Clock, FilePlus2, FileText, FileUp, ListChecks, MapPin, RotateCcw, Search, Send, Ship, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import AppLayout from '../../Layouts/AppLayout';
 import Button from '../../Components/ui/Button';
 import Card from '../../Components/ui/Card';
@@ -160,6 +160,7 @@ interface JobRow {
 
 interface ForwardableItem {
     id: string;
+    requestId: string;
     itemName: string;
     requestNumber: string;
     quantity: number | string;
@@ -285,6 +286,8 @@ export default function RequestsIndex({
 
     const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
     const [itemPickerJobKey, setItemPickerJobKey] = useState<string | null>(null);
+    const [deleteItemTarget, setDeleteItemTarget] = useState<ForwardableItem | null>(null);
+    const [isDeletingItem, setIsDeletingItem] = useState(false);
     const [isBatchForwarding, setIsBatchForwarding] = useState(false);
     const [batchError, setBatchError] = useState('');
     const [batchAdminNotes, setBatchAdminNotes] = useState('');
@@ -440,6 +443,7 @@ export default function RequestsIndex({
 
                         return {
                             id: item.id,
+                            requestId: request.id,
                             itemName: item.item_name || 'Item kebutuhan',
                             requestNumber: request.request_number,
                             quantity: item.quantity,
@@ -1446,26 +1450,94 @@ export default function RequestsIndex({
                                             }`}>
                                             {item.readinessLabel}
                                         </p>
-                                        {!item.isReady && itemPickerRow && (
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => openSupplierInvoiceModal(item, itemPickerRow.key)}
-                                                disabled={isBatchForwarding}
-                                                leftIcon={<FileUp aria-hidden="true" className="size-3.5" />}
-                                            >
-                                                {item.requestItem.supplier_invoice_url
-                                                    ? 'Lengkapi Data Nota'
-                                                    : 'Unggah Nota Supplier'}
-                                            </Button>
-                                        )}
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {!item.isReady && itemPickerRow && (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() => openSupplierInvoiceModal(item, itemPickerRow.key)}
+                                                    disabled={isBatchForwarding || isDeletingItem}
+                                                    leftIcon={<FileUp aria-hidden="true" className="size-3.5" />}
+                                                >
+                                                    {item.requestItem.supplier_invoice_url
+                                                        ? 'Lengkapi Data Nota'
+                                                        : 'Unggah Nota Supplier'}
+                                                </Button>
+                                            )}
+                                            {(capabilities.can_review_prices || capabilities.can_create_requests) && (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/50"
+                                                    onClick={() => setDeleteItemTarget(item)}
+                                                    disabled={isBatchForwarding || isDeletingItem}
+                                                    leftIcon={<Trash2 aria-hidden="true" className="size-3.5" />}
+                                                >
+                                                    Hapus
+                                                </Button>
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
                             );
                         })}
                     </div>
                 </div>
+            </Modal>
+
+            <Modal
+                isOpen={deleteItemTarget !== null}
+                onClose={() => {
+                    if (!isDeletingItem) {
+                        setDeleteItemTarget(null);
+                    }
+                }}
+                title="Hapus Item Pengajuan"
+                subtitle={deleteItemTarget
+                    ? `${deleteItemTarget.requestNumber} · ${deleteItemTarget.itemName}`
+                    : undefined}
+                size="sm"
+                footer={(
+                    <div className="flex w-full items-center justify-end gap-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setDeleteItemTarget(null)}
+                            disabled={isDeletingItem}
+                        >
+                            Batal
+                        </Button>
+                        <Button
+                            type="button"
+                            className="bg-[#C62840] text-white hover:bg-[#A61D33]"
+                            disabled={isDeletingItem}
+                            onClick={() => {
+                                if (!deleteItemTarget) return;
+                                setIsDeletingItem(true);
+                                router.delete(
+                                    route('requests.items.destroy', [deleteItemTarget.requestId, deleteItemTarget.id]),
+                                    {
+                                        preserveScroll: true,
+                                        onSuccess: () => {
+                                            setSelectedItemIds((prev) => prev.filter((id) => id !== deleteItemTarget.id));
+                                            setDeleteItemTarget(null);
+                                        },
+                                        onFinish: () => setIsDeletingItem(false),
+                                    }
+                                );
+                            }}
+                        >
+                            {isDeletingItem ? 'Menghapus…' : 'Ya, Hapus Item'}
+                        </Button>
+                    </div>
+                )}
+            >
+                <p className="text-sm text-[#52658E] dark:text-[#94A3B8]">
+                    Item <strong className="text-[#0B1F63] dark:text-white">{deleteItemTarget?.itemName}</strong> akan dihapus dari pengajuan{' '}
+                    <strong className="font-mono text-[#0B1F63] dark:text-white">{deleteItemTarget?.requestNumber}</strong>. Jika ini satu-satunya item pada pengajuan tersebut, nomor pengajuan akan ikut dibatalkan.
+                </p>
             </Modal>
 
             <Modal
